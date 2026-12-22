@@ -1,0 +1,36 @@
+name: Update EdiMarp
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: update-edi-marp
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync the latest stable DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=$(gh api repos/doldam0/edi-marp/releases/latest)
+          tag=$(jq -er '.tag_name' <<< "$release")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          digest=$(jq -er '.assets[] | select(.name == "EdiMarp.dmg") | .digest' <<< "$release")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          file=Casks/edi-marp.rb
+          sed -i -E "s/^  version .*/  version \"${tag#v}\"/; s/^  sha256 .*/  sha256 \"${digest#sha256:}\"/" "$file"
+          git diff --quiet && exit 0
+          gh release download "$tag" -R doldam0/edi-marp -p EdiMarp.dmg -D "$RUNNER_TEMP"
+          echo "${digest#sha256:}  $RUNNER_TEMP/EdiMarp.dmg" | sha256sum --check
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "chore: update EdiMarp to $tag" -- "$file"
+          git push origin HEAD:main
